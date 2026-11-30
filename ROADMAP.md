@@ -938,6 +938,10 @@ mount è `hard`, quindi un NAS che sparisce appenderebbe il processo per sempre.
 
 #### La visibilità dei guasti non passa dalla posta — verificato
 
+> **Aggiornamento 2026-11-29:** la posta ora funziona (relay Gmail 587 con
+> autenticazione, prova `status=sent` ricevuta). Vedi `decisions.md`, 2026-11-29.
+> Quanto segue resta valido come storia e come motivo dei canali "a strappo".
+
 ⚠️ **Le notifiche di PVE su questo nodo non arrivano.** Misurato il 2026-08-12:
 PVE scrive `notified via target mail-to-root` e postfix rimbalza un secondo dopo
 — `550-5.7.25` nessun PTR sull'IP residenziale, `550-5.7.26` nessun SPF/DKIM,

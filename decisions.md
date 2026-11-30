@@ -1767,3 +1767,80 @@ Ok dell'utente: «alza a 2 ore e vai avanti con le attività in cui sei autonomo
 
 **Trovato**: `light.cucina_faretti` era **accesa dal 15/11 11:57**,
 25 W continui in una casa vuota. Spenta il 2026-11-20 su ok dell'utente (0 W verificati).
+
+## 2026-11-29 — Posta del PVE riparata; controllo inverso su Kuma di CASA, sessione non presidiata
+
+**Modalità: non presidiata** (dichiarata dall'utente il 2026-11-29).
+
+Richiesta della sessione di CASA: Uptime Kuma (CT 216 su pve-dell,
+`192.168.10.16:3001`) sorveglia CASA e PGB ma **non può avvisare della propria
+morte**. PGB ha internet suo, quindi copre il buco con un controllo inverso.
+
+### La posta di PGB non era mai arrivata
+
+Verifica in sola lettura prima di tutto, perché il piano presupponeva che la
+posta funzionasse. Non funzionava, e non aveva **mai** funzionato:
+
+| `status=` dal 29/04 | righe | nota |
+|---|---|---|
+| sent | 82 | **tutte locali** (→ `proxmox-mail-forward`); verso l'esterno **0** |
+| bounced | 164 | `5.7.26` no SPF/DKIM (89), `5.7.1` IP non autorizzato (42), `5.7.25` no PTR (33) |
+| deferred | 0 | la coda vuota **non** voleva dire "tutto consegnato" |
+
+Causa: `relayhost` vuoto, postfix consegnava direttamente a
+`gmail-smtp-in:25` dall'IP residenziale. Mancava anche `libsasl2-modules`
+(sullo stesso difetto silenzioso CASA aveva già perso tempo).
+
+**Correzione** (ok dell'utente): `libsasl2-modules` installato (con
+l'allineamento di `libsasl2-2`), parametri identici a CASA tranne le parentesi
+del relay: `relayhost=[smtp.gmail.com]:587`, `smtp_sasl_auth_enable=yes`,
+`smtp_sasl_password_maps=hash:/etc/postfix/sasl_passwd`,
+`smtp_sasl_security_options=noanonymous`, `smtp_tls_security_level=encrypt`,
+`smtp_tls_CAfile=/etc/ssl/certs/ca-certificates.crt`. Copia precedente:
+`/etc/postfix/main.cf.pre-relay-2026-11-29`.
+
+Credenziale: **password per app Gmail nuova, dedicata a PGB** («PVE PGB
+postfix»), non quella di CASA: così si revocano separatamente. Inserita
+dall'utente con richiesta nascosta, mai passata dalla chat; `sasl_passwd` e
+`.db` 600, **non nel backup** (come `/root/.creds-pgb`): se si perde se ne crea
+un'altra. Prova: 10:12:55 `relay=smtp.gmail.com:587 status=sent (250 2.0.0 OK)`,
+**ricevuta** dall'utente.
+
+Effetto collaterale voluto: da ora arrivano anche le notifiche native di PVE
+(backup notturni), che rimbalzavano dall'11 agosto.
+
+### Controllo inverso su Kuma
+
+- Script: `infra-common/scripts/controllo-kuma-casa.sh`
+- Cron: `/etc/cron.d/controllo-kuma-casa`, `*/5`, stderr nel journal come `err`
+- Stato: `/var/lib/controllo-kuma-casa/stato`, riscritto **solo al cambio**
+- Log: `journalctl -t controllo-kuma-casa` — muto quando va tutto bene
+
+3 fallimenti di fila → **una** mail (le tre cause indistinguibili da PGB:
+CASA/pve-dell/CT giù, internet o OPNsense di CASA giù, tunnel giù); mentre
+resta giù nient'altro; al rientro **una** mail con la durata. Fail-safe:
+qualunque errore dello script va nel journal con priorità `err` e manda una
+mail "il controllo è ROTTO", una per tipo di errore (marker in `/run`).
+
+**Perché la mail arriva dopo 10 minuti e non 15:** cron gira ai minuti multipli
+di 5, quindi il primo fallimento cade fra 0 e 5 minuti dopo il guasto. Il
+ritardo reale è 10–15 minuti. L'oggetto della mail diceva "da 15 minuti": corretto
+in "3 controlli falliti di fila" dopo la prova.
+
+### Prova del guasto — 2026-11-29, concordata con CASA
+
+| Ora | Evento |
+|---|---|
+| 10:29:34 | CASA: `pct stop 216` su pve-dell |
+| 10:30:11 / 10:35:11 | controlli falliti 1/3, 2/3 (HTTP `000`) |
+| 10:40:13 | **mail di guasto**, `relay=smtp.gmail.com:587 status=sent` |
+| 10:45:01 | controllo eseguito da cron: **muto**, nessuna mail, stato invariato |
+| ~10:49:35 | CASA: `pct start 216` |
+| 10:50:02 | **mail di rientro** ("19 min"), `status=sent`; stato azzerato |
+
+Una sola mail per evento, come richiesto. Il fail-safe (curl assente, stato
+non scrivibile) è stato provato in sandbox, non in produzione.
+
+**Limite che resta:** se cade PGB, questo controllo cade con lui. Lo copre
+Kuma da CASA, che sorveglia il PVE `.15.5`: i due controlli si guardano a
+vicenda, e il buco è solo la caduta simultanea dei due siti.
